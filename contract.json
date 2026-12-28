@@ -1,0 +1,33 @@
+{
+  "collection": "games",
+  "good": {"title": "Azul", "players": 4, "minutes": 35},
+  "changed": {"title": "Azul", "players": 4, "minutes": 45},
+  "bad": [
+    {
+      "body": {"players": 4, "minutes": 35},
+      "field": "title",
+      "why": "The title is missing."
+    },
+    {
+      "body": {"title": "   ", "players": 4, "minutes": 35},
+      "field": "title",
+      "why": "A title made of spaces is not a title."
+    },
+    {
+      "body": {"title": "Azul", "players": 40, "minutes": 35},
+      "field": "players",
+      "why": "No game on this shelf seats forty people."
+    },
+    {
+      "body": {"title": "Azul", "players": 4, "minutes": "35"},
+      "field": "minutes",
+      "why": "The minutes arrived as text, not as a number."
+    },
+    {
+      "body": {"title": "Azul", "players": 4, "minutes": 0},
+      "field": "minutes",
+      "why": "A game cannot take zero minutes."
+    }
+  ],
+  "extra": "/games/quickest"
+}
