@@ -1,0 +1,60 @@
+from flask import Flask, request
+
+app = Flask(__name__)
+
+GAMES = [
+    {"id": 1, "title": "Catan", "players": 4, "minutes": 90},
+    {"id": 2, "title": "Codenames", "players": 8, "minutes": 15},
+    {"id": 3, "title": "Chess", "players": 2, "minutes": 40},
+]
+
+
+def find_game(game_id):
+    for game in GAMES:
+        if game["id"] == game_id:
+            return game
+    return None
+
+
+def next_id():
+    if len(GAMES) == 0:
+        return 1
+    return GAMES[-1]["id"] + 1
+
+
+def is_whole_number(value):
+    if isinstance(value, bool):
+        return False
+    return isinstance(value, int)
+
+
+def problem_with(data):
+    if not isinstance(data, dict):
+        return "A game is a JSON object with a title, players and minutes."
+    for field in ["title", "players", "minutes"]:
+        if field not in data:
+            return "The field " + field + " is missing."
+    if not isinstance(data["title"], str) or data["title"].strip() == "":
+        return "The field title has to be text, and not empty."
+    if not is_whole_number(data["players"]) or data["players"] < 1 or data["players"] > 12:
+        return "The field players has to be a whole number from 1 to 12."
+    if not is_whole_number(data["minutes"]) or data["minutes"] < 1:
+        return "The field minutes has to be a whole number, 1 or more."
+    return None
+
+
+def not_found(game_id):
+    return {"error": "There is no game " + str(game_id) + "."}, 404
+
+
+@app.route("/games")
+def list_games():
+    return GAMES
+
+
+@app.route("/games/<int:game_id>")
+def show_game(game_id):
+    game = find_game(game_id)
+    if game is None:
+        return not_found(game_id)
+    return game
