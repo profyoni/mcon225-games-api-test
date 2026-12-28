@@ -1,4 +1,8 @@
-from flask import Flask, abort, redirect, request, url_for
+import os
+import platform
+import time
+
+from flask import Flask, abort, g, redirect, request, url_for
 
 app = Flask(__name__)
 
@@ -60,6 +64,18 @@ def limit_asked():
     return limit
 
 
+@app.before_request
+def start_clock():
+    g.start = time.perf_counter()
+
+
+@app.after_request
+def add_timing(response):
+    elapsed = (time.perf_counter() - g.start) * 1000
+    response.headers["Server-Timing"] = "app;dur=" + str(round(elapsed, 2))
+    return response
+
+
 @app.errorhandler(400)
 @app.errorhandler(404)
 @app.errorhandler(415)
@@ -76,6 +92,14 @@ def wrong_method(error):
 @app.route("/")
 def home():
     return redirect(url_for("list_games"))
+
+
+@app.route("/about")
+def about():
+    return {
+        "owner": os.environ.get("API_OWNER", "not set"),
+        "python": platform.python_version(),
+    }
 
 
 @app.route("/games")
