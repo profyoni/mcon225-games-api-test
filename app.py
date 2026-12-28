@@ -74,3 +74,27 @@ def show_game(game_id):
     if game is None:
         return not_found(game_id)
     return game
+
+
+@app.route("/games/<int:game_id>", methods=["PUT"])
+def replace_game(game_id):
+    game = find_game(game_id)
+    if game is None:
+        return not_found(game_id)
+    data = request.get_json()
+    problem = problem_with(data)
+    if problem is not None:
+        return {"error": problem}, 400
+    game["title"] = data["title"]
+    game["players"] = data["players"]
+    game["minutes"] = data["minutes"]
+    return game
+
+
+@app.route("/games/<int:game_id>", methods=["DELETE"])
+def delete_game(game_id):
+    game = find_game(game_id)
+    if game is None:
+        return not_found(game_id)
+    GAMES.remove(game)
+    return "", 204
