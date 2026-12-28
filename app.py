@@ -49,7 +49,12 @@ def not_found(game_id):
 
 @app.route("/games")
 def list_games():
-    return GAMES
+    q = request.args.get("q")
+    found = []
+    for game in GAMES:
+        if q is None or q.lower() in game["title"].lower():
+            found.append(game)
+    return found
 
 
 @app.route("/games", methods=["POST"])
