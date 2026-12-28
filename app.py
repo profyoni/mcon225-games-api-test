@@ -68,6 +68,17 @@ def add_game():
     return game, 201
 
 
+@app.route("/games/quickest")
+def quickest_game():
+    if len(GAMES) == 0:
+        return {"error": "The shelf is empty."}, 404
+    quickest = GAMES[0]
+    for game in GAMES:
+        if game["minutes"] < quickest["minutes"]:
+            quickest = game
+    return quickest
+
+
 @app.route("/games/<int:game_id>")
 def show_game(game_id):
     game = find_game(game_id)
