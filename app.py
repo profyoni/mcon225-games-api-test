@@ -52,6 +52,22 @@ def list_games():
     return GAMES
 
 
+@app.route("/games", methods=["POST"])
+def add_game():
+    data = request.get_json()
+    problem = problem_with(data)
+    if problem is not None:
+        return {"error": problem}, 400
+    game = {
+        "id": next_id(),
+        "title": data["title"],
+        "players": data["players"],
+        "minutes": data["minutes"],
+    }
+    GAMES.append(game)
+    return game, 201
+
+
 @app.route("/games/<int:game_id>")
 def show_game(game_id):
     game = find_game(game_id)
