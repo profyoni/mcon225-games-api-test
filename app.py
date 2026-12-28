@@ -1,4 +1,4 @@
-from flask import Flask, request
+from flask import Flask, redirect, request, url_for
 
 app = Flask(__name__)
 
@@ -47,6 +47,11 @@ def not_found(game_id):
     return {"error": "There is no game " + str(game_id) + "."}, 404
 
 
+@app.route("/")
+def home():
+    return redirect(url_for("list_games"))
+
+
 @app.route("/games")
 def list_games():
     q = request.args.get("q")
@@ -70,7 +75,7 @@ def add_game():
         "minutes": data["minutes"],
     }
     GAMES.append(game)
-    return game, 201
+    return game, 201, {"Location": url_for("show_game", game_id=game["id"])}
 
 
 @app.route("/games/quickest")
