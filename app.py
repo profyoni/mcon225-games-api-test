@@ -1,4 +1,4 @@
-from flask import Flask, redirect, request, url_for
+from flask import Flask, abort, redirect, request, url_for
 
 app = Flask(__name__)
 
@@ -44,7 +44,20 @@ def problem_with(data):
 
 
 def not_found(game_id):
-    return {"error": "There is no game " + str(game_id) + "."}, 404
+    abort(404, description="There is no game " + str(game_id) + ".")
+
+
+@app.errorhandler(400)
+@app.errorhandler(404)
+@app.errorhandler(415)
+@app.errorhandler(500)
+def json_error(error):
+    return {"error": error.description}, error.code
+
+
+@app.errorhandler(405)
+def wrong_method(error):
+    return {"error": error.description}, 405, {"Allow": ", ".join(error.valid_methods)}
 
 
 @app.route("/")
@@ -67,7 +80,7 @@ def add_game():
     data = request.get_json()
     problem = problem_with(data)
     if problem is not None:
-        return {"error": problem}, 400
+        abort(400, description=problem)
     game = {
         "id": next_id(),
         "title": data["title"],
@@ -81,7 +94,7 @@ def add_game():
 @app.route("/games/quickest")
 def quickest_game():
     if len(GAMES) == 0:
-        return {"error": "The shelf is empty."}, 404
+        abort(404, description="The shelf is empty.")
     quickest = GAMES[0]
     for game in GAMES:
         if game["minutes"] < quickest["minutes"]:
@@ -93,7 +106,7 @@ def quickest_game():
 def show_game(game_id):
     game = find_game(game_id)
     if game is None:
-        return not_found(game_id)
+        not_found(game_id)
     return game
 
 
@@ -101,11 +114,11 @@ def show_game(game_id):
 def replace_game(game_id):
     game = find_game(game_id)
     if game is None:
-        return not_found(game_id)
+        not_found(game_id)
     data = request.get_json()
     problem = problem_with(data)
     if problem is not None:
-        return {"error": problem}, 400
+        abort(400, description=problem)
     game["title"] = data["title"]
     game["players"] = data["players"]
     game["minutes"] = data["minutes"]
@@ -116,6 +129,6 @@ def replace_game(game_id):
 def delete_game(game_id):
     game = find_game(game_id)
     if game is None:
-        return not_found(game_id)
+        not_found(game_id)
     GAMES.remove(game)
     return "", 204
