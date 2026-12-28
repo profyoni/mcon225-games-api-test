@@ -1,4 +1,4 @@
-"""Checker for the repository itself (Project 4, Part 8). Standard library only.
+"""Checker for the repository itself (Project 5, Part 8). Standard library only.
 
 Run it from your project folder, after you have committed and pushed:
 
@@ -17,8 +17,8 @@ os.chdir(PROJECT)
 
 PLACEHOLDER = "(your answer here)"
 FILES = ["app.py", "client.py", "contract.json", "requirements.txt", "README.md",
-         "DESIGN.md", "NOTES.md", "CHALLENGES.md"]
-WRITTEN = ["DESIGN.md", "NOTES.md", "CHALLENGES.md"]
+         "DESIGN.md", "NOTES.md", "HOST_NOTES.md", "CHALLENGES.md"]
+WRITTEN = ["DESIGN.md", "NOTES.md", "HOST_NOTES.md", "CHALLENGES.md"]
 
 passed = 0
 failed = 0
@@ -55,7 +55,7 @@ def read(name):
         return handle.read()
 
 
-print("Part 8 - the repository")
+print("Part 9 - the repository")
 
 # 1. This folder is the top of a Git repository.
 code, top = git("rev-parse", "--show-toplevel")
@@ -73,8 +73,8 @@ code, count_text = git("rev-list", "--count", "HEAD")
 commit_count = int(count_text) if code == 0 and count_text.isdigit() else 0
 
 # 2. At least eight commits.
-report(commit_count >= 8, "at least 8 commits (found " + str(commit_count) + ")",
-       "Commit after each finished step: the design, each route, each document.")
+report(commit_count >= 14, "at least 14 commits: Project 4's 8, and 6 or more for this project (found " + str(commit_count) + ")",
+       "Commit after each finished part: the search, the limit, the Location, the errors, the header, each document.")
 
 # 3. Commit messages say what changed.
 code, log_text = git("log", "--format=%s")
@@ -93,8 +93,8 @@ report(commit_count > 0 and not repeated, "no two commits have the same message"
 # 5. app.py grew over several commits.
 code, touched = git("log", "--format=%h", "--", "app.py")
 touched_count = len(touched.split()) if code == 0 and touched else 0
-report(touched_count >= 4, "app.py changed in at least 4 commits (found " + str(touched_count) + ")",
-       "Commit after each group of routes works, not once at the end.")
+report(touched_count >= 8, "app.py changed in at least 8 commits: Project 4's 4, and 4 or more for this project (found " + str(touched_count) + ")",
+       "Commit after each part works, not once at the end.")
 
 # 6. The design was written, and committed, before the first line of app.py.
 code, added = git("log", "--diff-filter=A", "--format=%H", "--reverse", "--", "app.py")
@@ -119,7 +119,7 @@ tracked = tracked_text.splitlines() if code == 0 else []
 
 # 7. The files that must be in the history.
 absent = [name for name in FILES if name not in tracked]
-report(not absent, "all eight files are committed (" + ", ".join(FILES[:3]) + ", ...)",
+report(not absent, "all nine files are committed (" + ", ".join(FILES[:3]) + ", ...)",
        "Not committed: " + ", ".join(absent))
 
 # 8. requirements.txt is a text file that pins Flask and requests.
@@ -132,11 +132,11 @@ if raw[:2] in (b"\xff\xfe", b"\xfe\xff") or b"\x00" in raw:
                              "Delete it, and create it in your editor (Section 4.6).")
 else:
     lines = [line.strip().lower() for line in raw.decode("utf-8", errors="replace").splitlines()]
-    lacking = [name for name in ["flask", "requests"]
+    lacking = [name for name in ["flask", "requests", "gunicorn"]
                if not any(re.fullmatch(name + r"==[0-9][0-9a-z.]*", line) for line in lines)]
     pinned = not lacking
     advice = "Add a line with the exact version, as 'pip freeze' prints it, for: " + ", ".join(lacking)
-report(pinned, "requirements.txt pins flask and requests", advice)
+report(pinned, "requirements.txt pins flask, requests and gunicorn", advice)
 
 # 9. README has something in it.
 readme_words = len(read("README.md").split())
@@ -146,7 +146,7 @@ report(readme_words >= 60, "README.md has at least 60 words (found " + str(readm
 # 10. Nothing in the three written documents is still waiting for an answer.
 waiting = [name + " (" + str(read(name).count(PLACEHOLDER)) + ")" for name in WRITTEN
            if not os.path.exists(name) or PLACEHOLDER in read(name)]
-report(not waiting, 'no "' + PLACEHOLDER + '" is left in the three documents',
+report(not waiting, 'no "' + PLACEHOLDER + '" is left in the four documents',
        "Still to write: " + ", ".join(waiting))
 
 # 11. The environment and Python's cache folder are ignored.
@@ -167,7 +167,7 @@ report(code == 0 and dirty == "", "nothing is left uncommitted (git status is cl
        "Run 'git status' and commit what it lists.")
 
 # 14. A GitHub remote named origin.
-code, remote = git("remote", "get-url", "origin")
+code, remote = git("config", "--get", "remote.origin.url")
 report(code == 0 and "github.com" in remote, "a remote named origin points at GitHub",
        "Section 2.7: git remote add origin <the URL GitHub shows you>")
 
@@ -176,6 +176,34 @@ code, branch = git("rev-parse", "--abbrev-ref", "HEAD")
 code_up, ahead = git("rev-list", "--count", "origin/" + branch + "..HEAD")
 report(code_up == 0 and ahead == "0", "every commit has been pushed",
        "Run 'git push'. (The first time: git push -u origin " + branch + ")")
+
+# 16. contract.json has its three new lines.
+import json
+try:
+    contract = json.loads(read("contract.json"))
+except ValueError:
+    contract = {}
+if not isinstance(contract, dict):
+    contract = {}
+live = str(contract.get("live", ""))
+lines_ok = (isinstance(contract.get("search"), str) and contract.get("search") != ""
+            and re.fullmatch(r"3\.\d+\.\d+", str(contract.get("python", ""))) is not None
+            and live.startswith("https://") and "benji-games" not in live)
+report(lines_ok, 'contract.json has "search", "python" with three numbers, and "live" with the https address of your service',
+       "Found search " + repr(contract.get("search")) + ", python " + repr(contract.get("python")) + ", live " + repr(contract.get("live")) + ".")
+
+# 17. The client asks the service on the host, and follows the Location header.
+client = read("client.py")
+host_name = live.replace("https://", "").strip("/")
+client_ok = lines_ok and host_name in client and "127.0.0.1" not in client and re.search(r"headers\[\s*[\"']Location[\"']\s*\]", client) is not None
+report(client_ok, "client.py asks the address in \"live\", and builds the new item's address from the Location header",
+       "client.py should begin with BASE = \"" + (live or "https://...") + "\", and read response.headers[\"Location\"] after its POST (Part 8).")
+
+# 18. CHALLENGES.md has a part for this project.
+lacking = [name for name in ["CHALLENGES.md"]
+           if re.search(r"^#+ *Project 5\b", read(name), re.MULTILINE) is None]
+report(not lacking, "CHALLENGES.md has a heading  ## Project 5  with this project's answers under it",
+       "No such heading in: " + ", ".join(lacking))
 
 print()
 print(str(passed) + " of " + str(passed + failed) + " checks passed")

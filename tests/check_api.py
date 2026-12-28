@@ -1,10 +1,14 @@
-"""Checker for your API (Project 4). Run it from your project folder, with the environment active:
+"""Checker for your API (Project 5). Run it from your project folder, with the environment active:
 
     python tests/check_api.py
 
 It reads contract.json to learn what your API is about. Then it loads app.py the way
 "flask run" does, and sends it requests without starting a server. Nothing goes over the
 network and none of your files is changed. Every run starts from the items written in app.py.
+
+The first 50 checks are Project 4's. The API has to keep every promise it made there. The
+checks after them are this project's, from Chapter 10. Before it loads app.py, the checker puts
+a name of its own into the environment variable API_OWNER, for this one run.
 """
 import importlib
 import json
@@ -16,6 +20,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(HERE)
 os.chdir(PROJECT)
 sys.path.insert(0, PROJECT)
+CHECKER_OWNER = "the checker"
+os.environ["API_OWNER"] = CHECKER_OWNER
 
 CHECKS = []      # (group, label, function), in the order they run
 S = {}           # what earlier checks found out, for later checks to use
@@ -67,6 +73,7 @@ class Answer:
         self.content_type = content_type or ""
         self.text = text
         self.data = data
+        self.headers = {}
 
     def is_json(self):
         return self.content_type.startswith("application/json")
@@ -77,10 +84,15 @@ class Answer:
         return ""
 
 
-def send(method, path, body=NO_BODY, raw=None, content_type="application/json"):
+def send(method, path, body=NO_BODY, raw=None, content_type="application/json", query=None):
     """Send one request to the application; never raises."""
     need("client" in S, "app.py has to load first.")
     options = {"method": method}
+    if query is not None:
+        options["query_string"] = query
+        path_shown = path + "?" + "&".join(name + "=" + value for name, value in query.items())
+    else:
+        path_shown = path
     if body is not NO_BODY:
         options["data"] = json.dumps(body)
         options["content_type"] = "application/json"
@@ -92,11 +104,12 @@ def send(method, path, body=NO_BODY, raw=None, content_type="application/json"):
         text = response.get_data(as_text=True)
         data = response.get_json(silent=True) if response.is_json else None
         answer = Answer(response.status_code, response.content_type, text, data)
+        answer.headers = response.headers
         note = ""
     except Exception as error:      # the view function raised, and Flask passed it on
         note = type(error).__name__ + ": " + str(error)
         answer = Answer(500, "", note, None)
-    SENT.append((method, path, answer.status, note))
+    SENT.append((method, path_shown, answer.status, note))
     return answer
 
 
@@ -680,6 +693,316 @@ def _():
     crashed = [m + " " + p + " -> " + str(s) + (" (" + note + ")" if note else "") for m, p, s, note in SENT if s >= 500]
     if crashed:
         return str(len(crashed)) + " of " + str(len(SENT)) + " requests. The first: " + crashed[0][:200]
+
+
+# ----------------------------------------------------------------------------- the query string
+
+TIMING = re.compile(r"app;dur=\d+(\.\d+)?")
+SEEN_HEADERS = []    # (what was asked, the Server-Timing header or None), for the check of the header
+
+
+def seen(what, answer):
+    SEEN_HEADERS.append((what, answer.headers.get("Server-Timing")))
+    return answer
+
+
+def search_text(item):
+    return str(item.get(S["search"], ""))
+
+
+@check("contract.json, for Project 5", "search names a field of good that holds text")
+def _():
+    S["FIRST_NEW"] = len(SENT)
+    need("good" in S, "good has to be right first.")
+    name = S["contract"].get("search")
+    if not isinstance(name, str) or name not in S["good"]:
+        return 'Add a line such as  "search": "title"  with the name of one of your fields. Found: ' + show(name)
+    if S["kinds"][name] != "text":
+        return "The field " + name + " holds a " + S["kinds"][name] + ". Choose a field that holds text."
+    S["search"] = name
+
+
+@check("The query string", "?q= with a piece of one item's text, in other capitals: 200, and a list with that item in it")
+def _():
+    need("search" in S and "start" in S, "search in contract.json, and Reading, have to be right first.")
+    target = None
+    for item in S["start"]:
+        text = search_text(item).strip()
+        if len(text) >= 3:
+            target = item
+            break
+    need(target is not None, "No item written in app.py has 3 characters or more in its field " + S["search"] + ".")
+    piece = search_text(target).strip()[:4].swapcase()
+    S["piece"] = piece
+    answer = seen("a search", send("GET", S["path"], query={"q": piece}))
+    if answer.status != 200 or not isinstance(answer.data, list):
+        return "GET " + S["path"] + "?q=" + piece + " answered " + str(answer.status) + ", and 200 with a list was expected."
+    if target.get("id") not in [item.get("id") for item in answer.data if isinstance(item, dict)]:
+        return "GET " + S["path"] + "?q=" + piece + " did not return item " + str(target.get("id")) + ", whose " + S["search"] + " is " + show(search_text(target)) + ". Compare in lower case on both sides (Section 10.2)."
+    S["found"] = answer.data
+
+
+@check("The query string", "... and every item in that list has the text, and the list without ?q= is as long as before")
+def _():
+    need("found" in S, "The search above has to work first.")
+    wrong = [item for item in S["found"] if not isinstance(item, dict) or S["piece"].lower() not in search_text(item).lower()]
+    if wrong:
+        return "?q=" + S["piece"] + " also returned " + show(wrong[0]) + ", which does not have that text in its " + S["search"] + "."
+    if len(items_now()) < len(S["found"]):
+        return "The plain list is shorter than the search's answer."
+    if len(S["found"]) == len(items_now()) and len(S["found"]) > 1:
+        texts = [search_text(item).lower() for item in items_now()]
+        if not all(S["piece"].lower() in text for text in texts):
+            return "The search returned every item."
+
+
+@check("The query string", "?q= with a text that no item has: 200, and an empty list")
+def _():
+    need("found" in S, "The search above has to work first.")
+    answer = seen("a search that finds nothing", send("GET", S["path"], query={"q": "zqxjv-no-such-text"}))
+    if answer.status != 200 or answer.data != []:
+        return "It answered " + str(answer.status) + " with " + show(answer.data) + ". Finding nothing is not an error: 200 and []."
+
+
+@check("The query string", "?limit=1: one item, the first of the list. ?limit=1000: all of them")
+def _():
+    need("start" in S, "Reading has to work first.")
+    everything = items_now()
+    one = seen("a limit", send("GET", S["path"], query={"limit": "1"}))
+    if one.status != 200 or not isinstance(one.data, list) or len(one.data) != 1:
+        return "?limit=1 answered " + str(one.status) + " with " + show(one.data) + ". A slice does it: found[:limit]."
+    if one.data[0] != everything[0]:
+        return "?limit=1 returned " + show(one.data[0]) + ", and the first item of the list is " + show(everything[0]) + "."
+    many = send("GET", S["path"], query={"limit": "1000"})
+    if many.status != 200 or many.data != everything:
+        return "?limit=1000 answered " + str(many.status) + " with " + str(len(many.data) if isinstance(many.data, list) else 0) + " items, and the list has " + str(len(everything)) + "."
+    S["limit_ok"] = True
+
+
+@check("The query string", "?q= and ?limit= together: the search first, then the limit")
+def _():
+    need("found" in S and S.get("limit_ok") and "good" in S, "The search and the limit have to work first, each alone.")
+    made = []
+    for _ in range(2):
+        answer = send("POST", S["path"], S["good"])
+        need(answer.status == 201 and isinstance(answer.data, dict), "POST good has to answer 201 first.")
+        made.append(answer.data.get("id"))
+    text = str(S["good"][S["search"]]).strip()
+    try:
+        both = send("GET", S["path"], query={"q": text, "limit": "1"})
+        alone = send("GET", S["path"], query={"q": text})
+    finally:
+        for number in made:
+            send("DELETE", S["path"] + "/" + str(number))
+    if alone.status != 200 or not isinstance(alone.data, list) or len(alone.data) < 2:
+        return "After two items like good were added, ?q=" + text + " found " + show(alone.data) + "."
+    if both.status != 200 or not isinstance(both.data, list) or len(both.data) != 1:
+        return "?q=" + text + "&limit=1 answered " + str(both.status) + " with " + show(both.data) + ", and one item was expected: the first that the search finds."
+    if both.data[0] != alone.data[0]:
+        return "?q=" + text + "&limit=1 returned " + show(both.data[0]) + ", and the first item the search finds is " + show(alone.data[0]) + "."
+
+
+@check("The query string", 'a limit that is not a whole number above 0 (abc, 0, -1, 1.5, and the character ²): 400, with a JSON "error" that names limit')
+def _():
+    need(S.get("limit_ok"), "The limit has to work first.")
+    for value in ["abc", "0", "-1", "1.5", "\u00b2"]:
+        answer = send("GET", S["path"], query={"limit": value})
+        shown = "?limit=" + ("the character ² (a small raised 2)" if value == "\u00b2" else value)
+        advice = json_error(answer, 400, "GET " + S["path"] + shown)
+        if advice:
+            if answer.status == 500:
+                advice += " Python said: " + answer.text[:120]
+            elif answer.status == 200:
+                advice += " request.args.get(\"limit\", type=int) gives None for a bad value, the same as for no limit at all. Read the text, and check it yourself."
+            return advice
+        if "limit" not in answer.error_text():
+            return shown + " was refused with " + show(answer.error_text()) + ", which does not name limit."
+
+
+# ----------------------------------------------------------------------------- building the response
+
+@check("Building the response", "GET / : a redirect to the list")
+def _():
+    need("path" in S and "client" in S, "app.py and the collection in contract.json have to be right first.")
+    answer = seen("the redirect", send("GET", "/"))
+    where = answer.headers.get("Location", "")
+    if answer.status not in (301, 302, 303, 307, 308):
+        return "GET / answered " + str(answer.status) + ". Section 10.5: return redirect(url_for(...)) with the name of the view of your list."
+    if where.split("?")[0].rstrip("/") not in (S["path"], "http://localhost" + S["path"]):
+        return "GET / redirects to " + show(where) + ", and " + S["path"] + " was expected."
+
+
+@check("Building the response", "POST good: 201, with a Location header that is the address of the new item")
+def _():
+    need("good" in S and "start" in S, "Reading has to work first.")
+    answer = seen("a 201", send("POST", S["path"], S["good"]))
+    need(answer.status == 201 and isinstance(answer.data, dict), "POST good has to answer 201 first.")
+    S["made_id"] = answer.data.get("id")
+    where = answer.headers.get("Location")
+    if where is None:
+        return "The 201 has no Location header. Section 10.4: return the item, 201, and a dict with the header."
+    expected = S["path"] + "/" + str(S["made_id"])
+    if where not in (expected, "http://localhost" + expected):
+        return "Location is " + show(where) + ", and " + expected + " was expected."
+    S["made_at"] = expected
+
+
+@check("Building the response", "... and a GET of that address returns the item")
+def _():
+    need("made_at" in S, "The Location header has to be right first.")
+    answer = send("GET", S["made_at"])
+    if answer.status != 200 or not isinstance(answer.data, dict) or answer.data.get("id") != S["made_id"]:
+        return "GET " + S["made_at"] + " answered " + str(answer.status) + " with " + show(answer.data) + "."
+
+
+@check("Building the response", "app.py builds its addresses from the table: url_for for the Location and for the redirect")
+def _():
+    need("client" in S, "app.py has to load first.")
+    with open("app.py", encoding="utf-8-sig", errors="replace") as handle:
+        source = handle.read()
+    count = len(re.findall(r"\burl_for\(", source))
+    if count < 2:
+        return "url_for( appears " + str(count) + " times in app.py, and 2 or more were expected: once for the Location, once for the redirect (Section 10.5)."
+    if re.search(r"""["']Location["']\s*:\s*["']/""", source):
+        return "The Location header is built from a path typed as text. Build it with url_for and the name of the view."
+
+
+# ----------------------------------------------------------------------------- errors in JSON
+
+@check("Errors in JSON", 'an address that no rule matches: 404, with a JSON "error"')
+def _():
+    need("client" in S, "app.py has to load first.")
+    answer = seen("a 404", send("GET", "/zqxjv/no/such/place"))
+    S["no_place"] = answer.error_text()
+    return json_error(answer, 404, "GET /zqxjv/no/such/place")
+
+
+@check("Errors in JSON", "an item that does not exist: 404, with a sentence of your own that has the id in it")
+def _():
+    need("missing" in S and "no_place" in S, "Reading, and the check above, have to work first.")
+    answer = send("GET", S["path"] + "/" + str(S["missing"]))
+    advice = json_error(answer, 404, "GET " + S["path"] + "/" + str(S["missing"]))
+    if advice:
+        return advice
+    if str(S["missing"]) not in answer.error_text():
+        return "The sentence is " + show(answer.error_text()) + ". Say which item is missing: abort(404, description=...) carries your sentence to the handler (Section 10.6)."
+    if answer.error_text() == S["no_place"]:
+        return "A missing item and a missing address get the same sentence."
+
+
+@check("Errors in JSON", 'broken JSON: 400, with a JSON "error". A body without the JSON label: 415, with a JSON "error"')
+def _():
+    need("good" in S and "start" in S, "Reading has to work first.")
+    text = json.dumps(S["good"])
+    broken = send("POST", S["path"], raw=text[:-1])
+    advice = json_error(broken, 400, "A body with its closing brace missing")
+    if advice:
+        return advice + " Flask raises this 400 itself, so only a handler can put it into JSON: @app.errorhandler(400)."
+    unlabelled = send("POST", S["path"], raw=text, content_type="application/x-www-form-urlencoded")
+    advice = json_error(unlabelled, 415, "A body labelled as a form")
+    if advice:
+        return advice + " Add @app.errorhandler(415) to the stack."
+
+
+@check("Errors in JSON", 'the wrong method for a path: 405, with a JSON "error", and still with its Allow header')
+def _():
+    need(S.get("start_ids"), "Reading has to work first.")
+    path = S["path"] + "/" + str(S["start_ids"][0])
+    answer = seen("a 405", send("PATCH", path, S["good"]))
+    advice = json_error(answer, 405, "PATCH " + path)
+    if advice:
+        return advice
+    allow = [word.strip().upper() for word in answer.headers.get("Allow", "").split(",") if word.strip()]
+    missing = [word for word in ("GET", "PUT", "DELETE") if word not in allow]
+    if missing:
+        return "The 405 for " + path + " has the Allow header " + show(answer.headers.get("Allow")) + ", without " + ", ".join(missing) + ". A handler that returns only a body and a code loses the header: return it as the third value, built from error.valid_methods."
+
+
+@check("Errors in JSON", 'a view that raises an exception: 500, with a JSON "error", and nothing of the exception in it')
+def _():
+    need("client" in S and isinstance(S["contract"].get("extra"), str), "app.py has to load, and extra has to be in contract.json.")
+    app = S["app"]
+    endpoint = None
+    try:
+        endpoint, _values = app.url_map.bind("localhost").match(S["contract"]["extra"], method="GET")
+    except Exception:
+        pass
+    need(endpoint is not None, "The table of routes has no rule for " + show(S["contract"]["extra"]) + ".")
+    kept = app.view_functions[endpoint]
+
+    def broken_view(**_values):
+        return {"answer": 1 / 0}
+
+    app.view_functions[endpoint] = broken_view
+    app.config["PROPAGATE_EXCEPTIONS"] = False
+    quiet = app.logger.disabled
+    app.logger.disabled = True            # Flask writes the traceback of a 500 to its log; this one is the checker's doing
+    try:
+        response = S["client"].get(S["contract"]["extra"])
+        data = response.get_json(silent=True) if response.is_json else None
+        text = response.get_data(as_text=True)
+        SEEN_HEADERS.append(("a 500", response.headers.get("Server-Timing")))
+    except Exception as error:
+        return "With a view that divides by zero, the exception came out of the application: " + type(error).__name__ + "."
+    finally:
+        app.view_functions[endpoint] = kept
+        app.config["PROPAGATE_EXCEPTIONS"] = True
+        app.logger.disabled = quiet
+    if response.status_code != 500:
+        return "With a view that divides by zero, the answer was " + str(response.status_code) + "."
+    if not isinstance(data, dict) or not isinstance(data.get("error"), str) or data["error"] == "":
+        return 'The 500 is not JSON with an "error" text: it is Flask\'s own page. Add @app.errorhandler(500) to the stack (Section 10.6).'
+    if "ZeroDivisionError" in text or "division by zero" in text:
+        return "The 500 tells the client what went wrong inside: " + show(data["error"]) + ". A client gets a general sentence, and the details go to the log."
+
+
+# ----------------------------------------------------------------------------- every response
+
+@check("Every response", "GET /about: 200, with the owner from the environment and the version of the Python that runs the application")
+def _():
+    need("client" in S, "app.py has to load first.")
+    import platform
+    answer = seen("/about", send("GET", "/about"))
+    if answer.status != 200 or not isinstance(answer.data, dict):
+        return "GET /about answered " + str(answer.status) + " with " + show(answer.data) + "."
+    if answer.data.get("python") != platform.python_version():
+        return 'In /about, "python" is ' + show(answer.data.get("python")) + ", and this Python is " + platform.python_version() + ". platform.python_version() gives it."
+    if answer.data.get("owner") != CHECKER_OWNER:
+        return 'In /about, "owner" is ' + show(answer.data.get("owner")) + ". The checker put " + show(CHECKER_OWNER) + " into the environment variable API_OWNER before app.py was loaded. Read it with os.environ.get(\"API_OWNER\", \"not set\") (Section 6.2)."
+
+
+@check("Every response", "... and without the variable, the owner is \"not set\", and nothing stops")
+def _():
+    need("client" in S, "app.py has to load first.")
+    with open("app.py", encoding="utf-8-sig", errors="replace") as handle:
+        source = handle.read()
+    if "API_OWNER" not in source:
+        return "app.py never mentions API_OWNER."
+    if re.search(r"""os\.environ\[\s*["']API_OWNER["']\s*\]""", source):
+        return "os.environ[\"API_OWNER\"] stops the application on a computer where the variable is not set. Use os.environ.get(\"API_OWNER\", \"not set\")."
+    if not re.search(r"""["']not set["']""", source):
+        return "The value for a computer without the variable should be the text  not set."
+    if "load_dotenv" in source or os.path.exists(".env"):
+        return "This project needs no .env file and no load_dotenv: the variable is set on the host's Environment page, and nowhere else."
+
+
+@check("Every response", "every answer carries Server-Timing: app;dur= and a number, the 404, the 405 and the 500 too")
+def _():
+    need(len(SEEN_HEADERS) >= 6, "The checks above have to run first.")
+    without = [what for what, header in SEEN_HEADERS if header is None]
+    if without:
+        return "No Server-Timing header on: " + ", ".join(without) + ". An after_request function sets it on every response, whatever the view did (Section 10.7)."
+    odd = [what + " (" + header + ")" for what, header in SEEN_HEADERS if not TIMING.fullmatch(header.strip())]
+    if odd:
+        return "The header should look like  app;dur=0.08 . Found on " + odd[0]
+
+
+@check("Every response", "the requests of this project's checks: none was answered with a 5xx, apart from the one the checker caused")
+def _():
+    need("start_ids" in S and "FIRST_NEW" in S, "Reading has to work first.")
+    crashed = [m + " " + p + " -> " + str(s) + (" (" + note + ")" if note else "") for m, p, s, note in SENT[S["FIRST_NEW"]:] if s >= 500]
+    if crashed:
+        return str(len(crashed)) + " requests. The first: " + crashed[0][:200]
 
 
 # ----------------------------------------------------------------------------- run them

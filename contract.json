@@ -29,5 +29,8 @@
       "why": "A game cannot take zero minutes."
     }
   ],
-  "extra": "/games/quickest"
+  "extra": "/games/quickest",
+  "search": "title",
+  "python": "3.12.10",
+  "live": "https://benji-games.onrender.com"
 }
