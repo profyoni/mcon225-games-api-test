@@ -47,6 +47,19 @@ def not_found(game_id):
     abort(404, description="There is no game " + str(game_id) + ".")
 
 
+def limit_asked():
+    text = request.args.get("limit")
+    if text is None:
+        return None
+    try:
+        limit = int(text)
+    except ValueError:
+        limit = 0
+    if limit < 1:
+        abort(400, description="The parameter limit has to be a whole number, 1 or more.")
+    return limit
+
+
 @app.errorhandler(400)
 @app.errorhandler(404)
 @app.errorhandler(415)
@@ -67,11 +80,14 @@ def home():
 
 @app.route("/games")
 def list_games():
+    limit = limit_asked()
     q = request.args.get("q")
     found = []
     for game in GAMES:
         if q is None or q.lower() in game["title"].lower():
             found.append(game)
+    if limit is not None:
+        found = found[:limit]
     return found
 
 
